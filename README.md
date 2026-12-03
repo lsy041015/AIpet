@@ -75,7 +75,7 @@ cd ~/ai-quota-widget
 python3 widget.py                      # 위젯 실행
 python3 widget.py --desktop            # 넓은 앱 화면
 python3 widget.py --check              # 창 없이 등록된 계정의 실제 한도만 조회
-QT_QPA_PLATFORM=offscreen python3 -m unittest discover -v                        # 테스트 199개
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover -v                        # 테스트 210개
 QT_QPA_PLATFORM=offscreen python3 widget.py --smoke /tmp/check-ai.png --theme light   # 화면을 이미지로 렌더링
 ```
 
@@ -84,7 +84,7 @@ Windows(PowerShell)에서는 이렇게 실행해요. `pythonw`로 띄우면 콘�
 ```powershell
 python -m pip install -r requirements.txt
 pythonw widget.py
-$env:QT_QPA_PLATFORM="offscreen"; python -m unittest discover -v   # Linux 전용 11개는 건너뜀
+$env:QT_QPA_PLATFORM="offscreen"; python -m unittest discover -v   # Linux 전용 12개는 건너뜀
 ```
 
 Windows에서는 알림이 트레이 알림으로 뜨고, 자동 시작은 `HKCU\...\CurrentVersion\Run`에 등록하며, 작업 창 이동은 Win32 창 목록을 써요.

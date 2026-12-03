@@ -78,7 +78,7 @@ cd ~/ai-quota-widget
 python3 widget.py                      # run the widget
 python3 widget.py --desktop            # wide app window
 python3 widget.py --check              # read live quotas of registered accounts without a window
-QT_QPA_PLATFORM=offscreen python3 -m unittest discover -v                        # 199 tests
+QT_QPA_PLATFORM=offscreen python3 -m unittest discover -v                        # 210 tests
 QT_QPA_PLATFORM=offscreen python3 widget.py --smoke /tmp/check-ai.png --theme light   # render the UI to an image
 ```
 
@@ -87,7 +87,7 @@ On Windows (PowerShell), `pythonw` keeps a console window from staying open:
 ```powershell
 python -m pip install -r requirements.txt
 pythonw widget.py
-$env:QT_QPA_PLATFORM="offscreen"; python -m unittest discover -v   # skips the 11 Linux-only tests
+$env:QT_QPA_PLATFORM="offscreen"; python -m unittest discover -v   # skips the 12 Linux-only tests
 ```
 
 On Windows, notifications are tray toasts, autostart is a value under `HKCU\...\CurrentVersion\Run`, and jumping to an
