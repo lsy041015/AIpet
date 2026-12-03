@@ -2,7 +2,7 @@
 from datetime import datetime
 from html import escape
 
-from PySide6.QtCore import Qt, QSize, QTimer, QRect, QRectF, QPointF, Signal
+from PySide6.QtCore import Qt, QByteArray, QSize, QTimer, QRect, QRectF, QPointF, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout,
                                QLabel, QPushButton, QToolButton, QButtonGroup, QScrollArea, QSizePolicy)
@@ -407,7 +407,7 @@ class DesktopWindow(Widget):
         self.set_theme(self.theme)
         self.resize(1160, 800)
         geometry = None if smoke else self.settings.value("desktop/geometry")
-        if geometry:
+        if isinstance(geometry, (QByteArray, bytes)) and geometry:
             self.restoreGeometry(geometry)
         else:
             self.move(self.screen().availableGeometry().center() - self.rect().center())

@@ -103,10 +103,21 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.window.grab().toImage().pixelColor(0, 0).alpha(), 0)
         self.window.toggle_collapsed()
         self.assertFalse(self.window.collapsed)
-        self.assertEqual(self.window.size(), before)
+        # The 1160px fixture is wider than the 800px offscreen screen: expanding fits it, down to the minimum size.
+        area = self.window.screen().availableGeometry().size()
+        self.assertEqual(self.window.size(), before.boundedTo(area).expandedTo(self.window.minimumSize()))
         self.assertEqual(self.window.current_page, "billing")
         self.assertFalse(self.window.windowFlags() & Qt.FramelessWindowHint)
         self.assertFalse(self.window.windowFlags() & Qt.WindowStaysOnTopHint)
+
+    def test_unusable_stored_geometry_and_theme_fall_back(self):
+        for geometry, theme in (("garbage", "dark"), (42, "dark"), (["a", "b"], "dark"), (None, ["dark", "light"])):
+            self.settings.setValue("desktop/geometry", geometry)
+            self.settings.setValue("theme", theme)
+            window = DesktopWindow()
+            self.assertEqual(window.theme, "dark")
+            self.assertTrue(QApplication.primaryScreen().availableGeometry().intersects(window.frameGeometry()))
+            window.deleteLater()
 
     def test_pet_keeps_native_alpha_after_repeated_mode_changes(self):
         def check_surface():
