@@ -60,7 +60,13 @@ def load(settings):
 
 
 def save(settings, accounts):
-    settings.setValue("accounts", json.dumps(accounts, ensure_ascii=False))
+    try:
+        stored = json.loads(settings.value("accounts", "[]"))
+    except (TypeError, ValueError):
+        stored = []
+    # Records load() cannot read (e.g. a kind from a newer version) are kept, so they survive a downgrade.
+    kept = [r for r in (stored if isinstance(stored, list) else []) if isinstance(r, dict) and not valid(r)]
+    settings.setValue("accounts", json.dumps(accounts + kept, ensure_ascii=False))
 
 
 def new_id():

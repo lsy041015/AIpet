@@ -1994,7 +1994,7 @@ class Widget(QWidget):
         self.logins = []
         self.pending_deletes = {}
         if not smoke:
-            cleanup_pending(self.accounts)
+            cleanup_pending(self.accounts, self.settings)
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon.fromTheme("utilities-system-monitor"))
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)

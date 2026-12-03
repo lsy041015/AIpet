@@ -250,6 +250,9 @@ class LoginTests(Isolated):
         self.assertEqual([a["id"] for a in loaded], ["known1"])
         accounts.cleanup_pending(loaded, self.settings)
         self.assertEqual(sorted(p.name for p in root.iterdir()), ["known1", "newer1"])
+        accounts.save(self.settings, loaded)  # a save must not erase the record load() dropped
+        self.assertIn("newer1", [r.get("id") for r in json.loads(self.settings.value("accounts"))])
+        self.assertEqual([a["id"] for a in accounts.load(self.settings)], ["known1"])
         for value in ("{", json.dumps({"profile_dir": str(newer)}), json.dumps(None)):
             self.settings.setValue("accounts", value)
             accounts.cleanup_pending(accounts.load(self.settings), self.settings)
