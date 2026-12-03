@@ -26,8 +26,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 if sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
-from PySide6.QtCore import Qt, QThread, Signal, QTimer, QEvent, QSettings, QUrl, QSize, QRect, QRectF, QPointF, QVariantAnimation, QEasingCurve, QProcess
-from PySide6.QtGui import (QDesktopServices, QFont, QFontMetricsF, QIcon, QColor, QPainter, QPen, QPalette, QPixmap,
+from PySide6.QtCore import Qt, QByteArray, QThread, Signal, QTimer, QEvent, QSettings, QUrl, QSize, QRect, QRectF, QPointF, QVariantAnimation, QEasingCurve, QProcess
+from PySide6.QtGui import (QCursor, QDesktopServices, QFont, QFontMetricsF, QIcon, QColor, QPainter, QPen, QPalette, QPixmap,
                            QLinearGradient, QPainterPath)
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QBoxLayout,
@@ -1027,6 +1027,27 @@ def activity_row(task, show_models):
                 model=model_text(task) if show_models else '', chips=chips, elapsed=elapsed_text(task))
 
 
+def row_state_color(row, colors):
+    status = row['status']
+    return colors['warning'] if status == 'waiting' else colors['danger'] if status == 'failed' \
+        else colors['codex'] if status == 'done' else colors['accent']
+
+
+def desktop_entry(python, script):
+    """Autostart entry running this checkout; Exec arguments quoted per the Desktop Entry spec."""
+    def string(value):
+        return str(value).replace("\\", "\\\\")
+
+    def arg(value):
+        quoted = "".join("\\" + c if c in '"`$\\' else c for c in str(value))
+        return string('"' + quoted + '"').replace("%", "%%")
+
+    return ("[Desktop Entry]\nType=Application\nName=check AI\n"
+            "Comment=Codex, Antigravity, GitHub Copilot 남은 사용한도\n"
+            f"Exec={arg(python)} -E {arg(script)}\nPath={string(script.parent)}\n"
+            "Icon=utilities-system-monitor\nTerminal=false\nCategories=Utility;\nStartupNotify=false\n")
+
+
 class PetBubble(QWidget):
     """Speech bubble beside the folded pet: painted agent sessions, or the hover summary label.
 
@@ -1046,6 +1067,7 @@ class PetBubble(QWidget):
         self.hover = None
         self.placement_anchor = None
         self.placement_area = None
+        self.cache = None  # static bubble; dropped on content, hover, theme, opacity, size or placement changes
         self.pulse_timer = QTimer(self)
         self.pulse_timer.setInterval(90)
         self.pulse_timer.timeout.connect(self.pulse_tick)
@@ -1085,7 +1107,11 @@ class PetBubble(QWidget):
         if target != self.hover:
             self.hover = target
             self.setCursor(Qt.PointingHandCursor if target is not None else Qt.ArrowCursor)
-            self.update()
+            self.invalidate()
+
+    def invalidate(self):
+        self.cache = None
+        self.update()
 
     def mouseMoveEvent(self, event):
         self.set_hover(self.hit(event.position()))
@@ -1202,10 +1228,44 @@ class PetBubble(QWidget):
         self.placement_anchor, self.placement_area = anchor, area
         self.tail_y = max(28, min(anchor.y() - y, self.height() - 28))
         self.move(max(area.left(), min(x, area.right() - self.width() + 1)), y)
-        self.update()
+        self.invalidate()
 
     def paintEvent(self, event):
+        ratio = self.devicePixelRatioF()
+        size = self.size() * ratio
+        if self.cache is None or self.cache.size() != size or self.cache.devicePixelRatioF() != ratio:
+            self.cache = QPixmap(size)
+            self.cache.setDevicePixelRatio(ratio)
+            self.cache.fill(Qt.transparent)
+            painter = QPainter(self.cache)
+            self.paint_static(painter)
+            painter.end()
         p = QPainter(self)
+        p.drawPixmap(0, 0, self.cache)
+        if self.rows:
+            self.paint_dots(p)
+
+    def paint_dots(self, p):
+        """Status pill dots, drawn over the cached bubble; a waiting dot breathes while the pulse timer runs."""
+        colors = THEMES[self.owner().theme]
+        neon = bool(colors["glow"])
+        level = .5 + .5 * math.sin(time.monotonic() * math.tau / 1.6)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        for row in self.rows:
+            state = QColor(row_state_color(row, colors))
+            lit = level if row['status'] == 'waiting' and self.pulse_timer.isActive() else 1.0
+            dot = QPointF(row['pill_rect'].left() + 10, row['pill_rect'].center().y())
+            if neon:
+                for radius, alpha in ((6.5, 34), (4.5, 70)):
+                    state.setAlpha(round(alpha * (.35 + .65 * lit)))
+                    p.setBrush(state)
+                    p.drawEllipse(dot, radius, radius)
+            state.setAlpha(round(150 + 105 * lit))
+            p.setBrush(state)
+            p.drawEllipse(dot, 2.8, 2.8)
+
+    def paint_static(self, p):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         body = QRectF(12, 8, self.width() - 22, self.height() - 16)
@@ -1287,8 +1347,7 @@ class PetBubble(QWidget):
         for index, row in enumerate(self.rows):
             rect = row['rect']
             hover = index == self.hover
-            state = colors['warning'] if row['status'] == 'waiting' else colors['danger'] if row['status'] == 'failed' \
-                else colors['codex'] if row['status'] == 'done' else colors['accent']
+            state = row_state_color(row, colors)
             if neon:
                 card = tint(colors['accent'], (30 if hover else 14) * max(opacity, .6))
                 border = tint(state if row['status'] == 'waiting' else colors['accent'], 130 if hover else 60 if row['status'] == 'waiting' else 38)
@@ -1301,20 +1360,11 @@ class PetBubble(QWidget):
             draw_logo(p, QRectF(rect.left() + 9, rect.top() + 9, 28, 28), row['kind'], colors, self.font(),
                       colors['control'] if neon else "#ffffff")
             text(row['title_rect'], row['title'], "title", colors['text'])
-            # Status pill with a lit dot; a waiting dot breathes while the pulse timer runs.
+            # Status pill; its lit dot is painted live by paint_dots.
             pill = row['pill_rect']
             p.setPen(QPen(tint(state, 130 if neon else 100), 1))
             p.setBrush(tint(state, 34 if neon else 26))
             p.drawRoundedRect(pill.adjusted(.5, .5, -.5, -.5), 9, 9)
-            dot = QPointF(pill.left() + 10, pill.center().y())
-            level = .5 + .5 * math.sin(time.monotonic() * math.tau / 1.6) if self.pulse_timer.isActive() else 1.0
-            p.setPen(Qt.NoPen)
-            if neon:
-                for radius, alpha in ((6.5, 34), (4.5, 70)):
-                    p.setBrush(tint(state, alpha * (.35 + .65 * level)))
-                    p.drawEllipse(dot, radius, radius)
-            p.setBrush(tint(state, 150 + 105 * level))
-            p.drawEllipse(dot, 2.8, 2.8)
             text(pill.adjusted(17, 0, -6, 0), row['pill'], "pill", mix(state, "#ffffff", .25) if neon else state, elide=False)
             # Current task, todo count and a thin progress line.
             current = row['current_rect']
@@ -1427,7 +1477,8 @@ class ComputerPet(CircleButton):
         if not self.isVisible() or self.dragging or self.isDown() or self.underMouse():
             return
         if self.owner.agent_activity:
-            self.bubble.present(self, list(self.owner.agent_activity))
+            if not self.bubble.underMouse():  # rows must not shift under a click; leaveEvent refreshes
+                self.bubble.present(self, list(self.owner.agent_activity))
         else:
             self.bubble.hide()
 
@@ -2296,10 +2347,10 @@ class Widget(QWidget):
         layout.addLayout(bottom)
         self.set_page("home")
         self.theme = self.settings.value("theme", "dark")
-        self.set_theme(self.theme if self.theme in THEMES else "dark")
+        self.set_theme(self.theme if isinstance(self.theme, str) and self.theme in THEMES else "dark")
         self.set_quota_view(self.settings.value("quota_view", "cards"), persist=False)
         geometry = None if smoke else self.settings.value(self.settings_prefix + "geometry")
-        if geometry:
+        if isinstance(geometry, (QByteArray, bytes)) and geometry:
             self.restoreGeometry(geometry)
         else:
             area = QApplication.primaryScreen().availableGeometry()
@@ -2363,6 +2414,10 @@ class Widget(QWidget):
             self.restore_button.update()
         self.restore_button.show_activity()
 
+    def menu_pos(self):
+        bubble = self.restore_button.bubble
+        return bubble.pos() if bubble.isVisible() else QCursor.pos()
+
     def open_activity(self, task_id=None):
         """Focus the window of the session with this id, looked up now since the list may have changed;
         None asks which session first."""
@@ -2370,7 +2425,7 @@ class Widget(QWidget):
         if task_id is None:
             menu = QMenu(self)
             choices = {menu.addAction(service_info(t['agent'])[0] + ' · ' + t['label']): t for t in tasks}
-            task = choices.get(menu.exec(self.restore_button.bubble.pos()))
+            task = choices.get(menu.exec(self.menu_pos()))
         else:
             task = next((t for t in tasks if t.get('id') == task_id), None)
         if task is None:
@@ -2386,7 +2441,7 @@ class Widget(QWidget):
             else:
                 menu = QMenu(self)
                 choices = {menu.addAction(title): wid for wid, title in candidates}
-                action = menu.exec(self.restore_button.bubble.pos())
+                action = menu.exec(self.menu_pos())
                 if action not in choices:
                     return
                 chosen = choices[action]
@@ -2768,6 +2823,7 @@ class Widget(QWidget):
     def set_theme(self, theme):
         self.theme = theme
         colors = THEMES[theme]
+        self.restore_button.bubble.invalidate()
         if self.restore_button.bubble.isVisible():
             if self.restore_button.underMouse():
                 self.restore_button.bubble.present(self.restore_button)
@@ -2914,7 +2970,7 @@ class Widget(QWidget):
         self.bubble_opacity_text.setText(f"말풍선 투명도 · 배경 {value}%" + (" 불투명" if value == 100 else ""))
         if not self.smoke:
             self.settings.setValue("pet/bubble_opacity", value)
-        self.restore_button.bubble.update()
+        self.restore_button.bubble.invalidate()
 
     def billing_record(self, key):
         try:
@@ -3049,7 +3105,8 @@ class Widget(QWidget):
                             pass
             elif enabled:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text((Path(__file__).parent / "ai-quota-widget.desktop").read_text())
+                script = Path(__file__).resolve()
+                path.write_text(desktop_entry(sys.executable, script), encoding="utf-8")
             else:
                 path.unlink(missing_ok=True)
         except OSError:
@@ -3089,6 +3146,8 @@ class Widget(QWidget):
             self.surface.show()
             self.collapsed = False
             self.setGeometry(self.expanded_rect)
+            self.fit_on_screen()
+            large_rect = self.geometry()
             self.set_transparency(self.opacity_slider.value())
         self.show()
         self.raise_()
@@ -3108,13 +3167,16 @@ class Widget(QWidget):
         if self.collapsed:
             self.toggle_collapsed()
         self.showNormal()
+        self.fit_on_screen()
+        self.raise_()
+        self.activateWindow()
+
+    def fit_on_screen(self):
         screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
         area = screen.availableGeometry()
         self.resize(min(self.width(), area.width()), min(self.height(), area.height()))
         self.move(max(area.left(), min(self.x(), area.right() - self.width() + 1)),
                   max(area.top(), min(self.y(), area.bottom() - self.height() + 1)))
-        self.raise_()
-        self.activateWindow()
 
     def refresh(self):
         if self.jobs:
@@ -3139,9 +3201,9 @@ class Widget(QWidget):
         # A removed account's late result is dropped.
         if key not in self.cards or self.account(key) is None:
             return
-        self.quota_failed = getattr(self, "quota_failed", False) or bool(error)
         card = self.cards[key]
         card.update_result(snapshot["rows"] if snapshot else None, error)
+        self.quota_failed = any(other.error for other in self.cards.values())
         self.update_quota_list()
         remaining = card.data[0]["remaining"] if card.data else None
         self.pet_quotas[key] = "조회 실패" if error else f"{remaining:g}% 남음" if remaining is not None else "무제한"

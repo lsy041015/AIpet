@@ -11,12 +11,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QSettings, QPoint, QPointF, QSize, QEvent, QObject, QAbstractAnimation, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QSettings, QPoint, QPointF, QRect, QSize, QEvent, QObject, QAbstractAnimation, Qt
+from PySide6.QtGui import QColor, QPixmap, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QMenu, QProgressBar
 
-from widget import THEMES, Card, Widget, activate_existing, listen_for_activation, risk_level, time_left
+from widget import THEMES, Card, Widget, desktop_entry, activate_existing, listen_for_activation, risk_level, time_left
 from accounts import logo_asset
 from pixel_pet import (DURATIONS, FIDGETS, GLANCE_L, GLANCE_R, HOP, HOVER_R, HOVER, WORK_BREAKS, WORK_LEAVE,
                        animation_row, display_row)
@@ -1378,6 +1378,104 @@ class WidgetTests(unittest.TestCase):
         self.assertTrue(card.status.isVisible())
         card.update_result(ROWS["codex"], "")
         self.assertTrue(card.status.isHidden())
+
+    def test_single_account_fetch_after_failed_refresh_clears_failure(self):
+        self.window.received("codex", None, "네트워크 확인 필요")  # the failed refresh
+        self.assertTrue(self.window.quota_failed)
+        self.window.received("codex", {"rows": ROWS["codex"], "plan": "prolite"}, "")  # relogin fetch
+        self.assertFalse(self.window.quota_failed)
+        self.window.received("claude", None, "인증 만료")
+        self.window.received("codex", {"rows": ROWS["codex"], "plan": "prolite"}, "")
+        self.assertTrue(self.window.quota_failed, "another card still failing")
+
+    @unittest.skipIf(os.name == "nt", "the Linux autostart entry")
+    def test_autostart_entry_runs_this_interpreter_and_checkout(self):
+        path = Path(self.directory.name) / "autostart/ai-quota-widget.desktop"
+        script = Path(sys.modules["widget"].__file__).resolve()
+        with patch("widget.sys.executable", "/opt/my env/bin/python"):
+            self.window.set_autostart(True)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(f'\nExec="/opt/my env/bin/python" -E "{script}"\n', text)
+        self.assertIn(f"\nPath={script.parent}\n", text)
+        self.assertTrue(text.startswith("[Desktop Entry]\nType=Application\nName=check AI\n"))
+        self.assertTrue(self.window.autostart_enabled())
+        self.window.set_autostart(False)
+        self.assertFalse(path.exists())
+        # Quoting rule first, then the string escape that doubles every backslash; % is a field code.
+        entry = desktop_entry('/a"b$c`d\\e%f', Path("/x y/w.py"))
+        self.assertIn(r'Exec="/a\\"b\\$c\\`d\\\\e%%f" -E "/x y/w.py"' + "\n", entry)
+
+    def test_unusable_stored_geometry_and_theme_fall_back(self):
+        for geometry, theme in (("garbage", "dark"), (42, "dark"), (["a", "b"], "dark"), (None, ["dark", "light"])):
+            self.settings.setValue("geometry", geometry)
+            self.settings.setValue("theme", theme)
+            restored = Widget()
+            self.assertEqual(restored.theme, "dark")
+            self.assertTrue(QApplication.primaryScreen().availableGeometry().intersects(restored.frameGeometry()))
+            restored.deleteLater()
+
+    def test_expanding_from_pet_lands_on_a_screen(self):
+        self.window.toggle_collapsed()
+        self.window.expanded_rect = QRect(5000, -4000, 430, 780)  # its monitor is gone
+        self.window.toggle_collapsed()
+        self.assertTrue(QApplication.primaryScreen().availableGeometry().contains(self.window.geometry()))
+        self.assertEqual(self.window.size(), QSize(430, 780))
+
+    def test_bubble_pulse_reuses_cached_paint(self):
+        self.window.toggle_collapsed()
+        pet = self.window.restore_button
+        bubble = pet.bubble
+        tasks = [dict(id=str(i), agent='claude', label='승인 대기', status='waiting', started=1, updated=2,
+                      target='/tmp/x') for i in range(4)]
+        canvas = QPixmap(400, 700)
+        with patch.object(pet, 'underMouse', return_value=False), \
+                patch.object(bubble, 'paint_static', wraps=bubble.paint_static) as static:
+            self.window.received_activity(tasks)
+            self.assertTrue(bubble.pulse_timer.isActive())
+            bubble.render(canvas)
+            self.assertEqual(static.call_count, 1)
+            for _ in range(5):
+                bubble.pulse_tick()
+                bubble.render(canvas, sourceRegion=QRegion(bubble.rows[0]['pill_rect'].toRect()))
+            self.assertEqual(static.call_count, 1)
+            for change in (lambda: bubble.set_hover(1), lambda: self.window.set_bubble_opacity(60),
+                           lambda: self.window.set_theme("light"), lambda: bubble.present(pet, tasks[:2])):
+                change()
+                bubble.render(canvas)
+            self.assertEqual(static.call_count, 5)
+
+    def test_poll_leaves_hovered_bubble_alone_until_leave(self):
+        self.window.toggle_collapsed()
+        pet = self.window.restore_button
+        bubble = pet.bubble
+        tasks = [dict(id=key, agent='claude', label='작업 중', status='running', started=1, updated=2,
+                      target='/tmp/' + key) for key in 'ab']
+        with patch.object(pet, 'underMouse', return_value=False):
+            self.window.received_activity(tasks[:1])
+            bubble.set_hover(0)
+            with patch.object(bubble, 'underMouse', return_value=True):
+                self.window.received_activity(tasks)
+                self.assertEqual((len(bubble.rows), bubble.hover), (1, 0))
+            QApplication.sendEvent(bubble, QEvent(QEvent.Leave))
+            QTest.qWait(250)
+            self.assertEqual((len(bubble.rows), bubble.hover), (2, None))
+            self.window.received_activity([dict(task, status='running', label='새 작업') for task in tasks])
+            self.assertIn('새 작업', bubble.accessibleDescription())
+            self.window.received_activity([dict(task, status='cancelled') for task in tasks])
+            self.assertFalse(bubble.isVisible())
+
+    def test_session_menus_open_at_cursor_while_bubble_hidden(self):
+        bubble = self.window.restore_button.bubble
+        self.assertFalse(bubble.isVisible())
+        with patch("widget.QCursor") as cursor:
+            cursor.pos.return_value = QPoint(321, 123)
+            self.assertEqual(self.window.menu_pos(), QPoint(321, 123))
+        self.window.toggle_collapsed()
+        with patch.object(self.window.restore_button, 'underMouse', return_value=False):
+            self.window.received_activity([dict(id='a', agent='claude', label='작업 중', status='running',
+                                                started=1, updated=2, target='/tmp/a')])
+        self.assertTrue(bubble.isVisible())
+        self.assertEqual(self.window.menu_pos(), bubble.pos())
 
     def test_transparency_slider_applies_clamps_and_persists(self):
         self.window.opacity_slider.setValue(40)
