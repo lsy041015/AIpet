@@ -420,6 +420,8 @@ def claude_cached(account, now=None):
     except (OSError, ValueError, KeyError, TypeError):
         return []
     now = now or datetime.now().astimezone()
+    # A cache from an earlier day must not read as today's.
+    stamp = fetched.strftime("%H:%M" if fetched.date() == now.astimezone().date() else "%m/%d %H:%M") + " 기준"
     rows = []
     for limit in limits if isinstance(limits, list) else []:
         try:
@@ -442,7 +444,7 @@ def claude_cached(account, now=None):
         else:
             continue
         rows.append({"label": label, "remaining": remaining,
-                     "reset": moment.strftime("%m/%d %H:%M") + " 초기화 · " + fetched.strftime("%H:%M") + " 기준",
+                     "reset": moment.strftime("%m/%d %H:%M") + " 초기화 · " + stamp,
                      "reset_at": moment.timestamp()})
     return rows
 

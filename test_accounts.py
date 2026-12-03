@@ -236,6 +236,25 @@ class LoginTests(Isolated):
         self.assertEqual(sorted(p.name for p in root.iterdir()), ["link1", "new1", "reg1"])
         self.assertTrue(outside.is_dir())
 
+    def test_startup_cleanup_keeps_folders_of_records_this_version_cannot_load(self):
+        root = accounts.accounts_root()
+        known, newer, orphan = (accounts.create_profile(name) for name in ("known1", "newer1", "orphan1"))
+        hour_ago = time.time() - 3600
+        for folder in (known, newer, orphan):
+            (folder / accounts.PENDING).unlink()
+            os.utime(folder, (hour_ago, hour_ago))
+        stored = [record("claude", "known1", str(known)), record("future-agent", "newer1", str(newer)),
+                  "junk", None, {"id": "x"}, {"profile_dir": 5}, {"profile_dir": ""}]
+        self.settings.setValue("accounts", json.dumps(stored))
+        loaded = accounts.load(self.settings)
+        self.assertEqual([a["id"] for a in loaded], ["known1"])
+        accounts.cleanup_pending(loaded, self.settings)
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["known1", "newer1"])
+        for value in ("{", json.dumps({"profile_dir": str(newer)}), json.dumps(None)):
+            self.settings.setValue("accounts", value)
+            accounts.cleanup_pending(accounts.load(self.settings), self.settings)
+        self.assertEqual(sorted(p.name for p in root.iterdir()), ["known1", "newer1"])
+
     def test_relogin_keeps_the_account_and_waits_for_a_new_login(self):
         profile = accounts.create_profile("keep1")
         (profile / accounts.PENDING).unlink()
@@ -295,7 +314,7 @@ class LoginTests(Isolated):
 
     def test_terminal_command_opens_a_new_console_on_windows(self):
         with patch("accounts.os.name", "nt"), patch.dict(os.environ, {"COMSPEC": "cmd.exe"}), \
-                patch("accounts.cli", return_value=["claude.exe", "auth", "login"]):
+                patch("accounts.executable", return_value="claude.exe"):
             self.assertEqual(accounts.terminal_command("T", ["claude", "auth", "login"]),
                              ("cmd.exe", ["/c", "start", "T", "claude.exe", "auth", "login"]))
 
@@ -307,9 +326,10 @@ class LoginTests(Isolated):
                     return "/bin/" + name
                 raise providers.QuotaError("missing")
             return executable
-        with patch("accounts.executable", found("terminator")), patch("providers.executable", found()):
+        with patch("accounts.executable", found("terminator")):
+            # Never `rtk proxy`: it pipes stdout and the login CLI loses its TTY.
             self.assertEqual(accounts.terminal_command("T", ["claude", "auth", "login"]),
-                             ("/bin/terminator", ["--no-dbus", "--title", "T", "-x", "/bin/rtk", "proxy", "/bin/claude", "auth", "login"]))
+                             ("/bin/terminator", ["--no-dbus", "--title", "T", "-x", "/bin/claude", "auth", "login"]))
         with patch("accounts.executable", found("gnome-terminal")):
             self.assertEqual(accounts.terminal_command("T", ["claude"])[1][:3], ["--title", "T", "--"])
         with patch("accounts.executable", found()), self.assertRaisesRegex(providers.QuotaError, "터미널"):
@@ -322,12 +342,12 @@ class LoginTests(Isolated):
                     return "/bin/" + name
                 raise providers.QuotaError(name + " 설치·로그인 필요")
             return executable
-        with patch("accounts.executable", found("terminator")), patch("providers.executable", found("claude")):
-            self.assertEqual(accounts.terminal_command("T", ["claude", "auth", "login"])[1][-3:], ["/bin/claude", "auth", "login"])
+        with patch("accounts.executable", found("terminator", "claude")), patch("providers.executable", found("claude")):
+            self.assertEqual(accounts.terminal_command("T", ["claude", "auth", "login"])[1][-4:], ["-x", "/bin/claude", "auth", "login"])
             self.assertEqual(providers.cli(["claude", "x"]), ["/bin/claude", "x"])
         with patch("providers.executable", found("claude", "rtk")):
             self.assertEqual(providers.cli(["claude"]), ["/bin/rtk", "proxy", "/bin/claude"])
-        with patch("accounts.executable", found("terminator")), patch("providers.executable", found("rtk")), \
+        with patch("accounts.executable", found("terminator", "rtk")), \
              self.assertRaisesRegex(providers.QuotaError, "claude 명령 없음"):
             accounts.terminal_command("T", ["claude"])
 

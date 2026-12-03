@@ -13,7 +13,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QDialogButtonBox, QMessageBox, QCheckBox)
 
-from providers import (AGY_CREDENTIAL, KINDS, WINDOWS, QuotaError, keyring_stamp, claude_max_dir, cli, codex_home, default_login, environment, executable,
+from providers import (AGY_CREDENTIAL, KINDS, WINDOWS, QuotaError, keyring_stamp, claude_max_dir, codex_home, default_login, environment, executable,
                        logged_in, opencode_data)
 
 
@@ -101,13 +101,20 @@ def remove_profile(path):
     return True
 
 
-def cleanup_pending(accounts=()):
+def cleanup_pending(accounts=(), settings=None):
     """Removes unfinished logins, and folders no account uses that a terminal login may have recreated."""
     try:
         folders = list(accounts_root().iterdir())
     except OSError:
         return
     used = {Path(a["profile_dir"]).resolve() for a in accounts if not a["use_default"]}
+    try:
+        records = json.loads(settings.value("accounts", "[]")) if settings is not None else []
+    except (TypeError, ValueError):
+        records = []
+    # Records load() drops (e.g. a kind from a newer version) still own their folder and its login.
+    used |= {Path(r["profile_dir"]).resolve() for r in (records if isinstance(records, list) else [])
+             if isinstance(r, dict) and isinstance(r.get("profile_dir"), str) and r["profile_dir"]}
     for folder in folders:
         try:
             # No accounts may mean unreadable settings: never treat every profile as an orphan then.
@@ -162,7 +169,8 @@ def unregister(settings, accounts, account_id, delete_profile=False):
 
 def terminal_command(title, args):
     try:
-        command = cli(args)
+        # No `rtk proxy` here: it pipes stdout, and an interactive login needs the terminal as its TTY.
+        command = [executable(args[0]), *args[1:]]
     except QuotaError:
         raise QuotaError(f"{args[0]} 명령 없음 · CLI 설치 확인") from None
     if os.name == "nt":

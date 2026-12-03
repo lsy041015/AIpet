@@ -163,6 +163,21 @@ class QuotaTests(unittest.TestCase):
             with calls(), self.assertRaises(providers.QuotaError):
                 providers.claude(isolated(profile))
 
+    def test_claude_cache_from_an_earlier_day_shows_its_date(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            fetched = datetime(2026, 12, 3, 9, 5).astimezone()
+            limits = [{'kind': 'weekly_all', 'percent': 27, 'resets_at': '2999-01-01T00:00:00+00:00'}]
+            config = {'oauthAccount': {'accountUuid': 'a'},
+                      'cachedUsageUtilization': {'accountUuid': 'a', 'fetchedAtMs': fetched.timestamp() * 1000,
+                                                 'utilization': {'limits': limits}}}
+            (profile / '.claude.json').write_text(json.dumps(config))
+            same_day = providers.claude_cached(isolated(profile), now=fetched.replace(hour=23))
+            self.assertTrue(same_day[0]['reset'].endswith(' 초기화 · 09:05 기준'), same_day[0]['reset'])
+            next_day = providers.claude_cached(isolated(profile), now=fetched.replace(day=4, hour=0))
+            self.assertTrue(next_day[0]['reset'].endswith(' 초기화 · 12/03 09:05 기준'), next_day[0]['reset'])
+            self.assertEqual(next_day[0]['remaining'], 73)  # old caches are still shown
+
     def test_invalid_data_is_never_full_quota(self):
         for invalid in (float("nan"), float("inf"), -1, 101, True):
             with self.assertRaises(ValueError):

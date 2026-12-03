@@ -9,7 +9,7 @@ from unittest.mock import patch
 from pathlib import Path
 from datetime import datetime, timezone
 from agent_activity import (read_activity, session_state, ActivityTracker, timestamp, live_agent_files, claude_project,
-                            short_model, agent_kind, session_file, claude_session_id)
+                            short_model, agent_kind, session_file, claude_session_id, last_record_time)
 from agent_windows import agent_pids
 
 
@@ -579,3 +579,18 @@ class ActivityTests(unittest.TestCase):
                 return real(path, agent)
             with patch('agent_activity.session_state', side_effect=broken), patch('sys.stderr'):
                 self.assertEqual([r['agent'] for r in read_activity(root, detailed=True)], ['claude'])
+
+    def test_last_record_time_reads_past_a_record_longer_than_the_tail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "agent.jsonl"
+            old = {"timestamp": "2026-12-03T00:00:00Z"}
+            new = {"timestamp": "2026-12-03T01:00:00Z", "content": "x" * 70000}
+            log.write_text(json.dumps(old) + "\n")
+            self.assertEqual(last_record_time(log), timestamp(old["timestamp"]))  # small file unchanged
+            log.write_text(json.dumps(old) + "\n" + json.dumps(new) + "\n")
+            self.assertEqual(last_record_time(log), timestamp(new["timestamp"]))
+            with open(log, "wb") as stream:
+                stream.truncate(40 << 20)  # no timestamps anywhere, larger than the largest window
+            with patch("agent_activity.open", create=True, wraps=open) as opened:
+                self.assertEqual(last_record_time(log), 0)
+            self.assertEqual(opened.call_count, 4)  # 64 KB, 512 KB, 4 MB, 32 MB, then gives up

@@ -26,7 +26,8 @@ def timestamp(value):
 def last_record_time(path, size=65536):
     """Timestamp of the last JSONL record that has one, from the file tail; 0 when none."""
     with open(path, 'rb') as f:
-        f.seek(max(0, os.fstat(f.fileno()).st_size - size))
+        total = os.fstat(f.fileno()).st_size
+        f.seek(max(0, total - size))
         lines = f.read().decode('utf-8', 'ignore').splitlines()
     for line in reversed(lines):
         try:
@@ -35,6 +36,9 @@ def last_record_time(path, size=65536):
             continue
         if value:
             return timestamp(value)
+    if total > size and size < 1 << 24:
+        # A large tool result can make the newest record longer than the tail.
+        return last_record_time(path, size * 8)
     return 0
 
 
